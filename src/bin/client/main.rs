@@ -1,10 +1,19 @@
+use anyhow::bail;
 use futures::{SinkExt, StreamExt};
 use simple_chat::event::{encode_join, encode_leave, encode_send_msg};
-use tokio::{io, net::TcpStream};
+use tokio::{
+    io::{self, AsyncBufReadExt, BufReader},
+    net::TcpStream,
+};
 use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let room = std::env::args().nth(1).unwrap_or_default();
+    if room.is_empty() {
+        bail!("usage: client <room>");
+    }
+
     let addr = "0.0.0.0:8686";
     let stream = TcpStream::connect(addr).await?;
     let (reader, writer) = io::split(stream);
@@ -16,13 +25,9 @@ async fn main() -> anyhow::Result<()> {
     let mut framed_read = FramedRead::new(reader, read_codec);
     let mut framed_write = FramedWrite::new(writer, writer_codec);
 
-    let _ = framed_write.send(encode_join("chat1")).await;
-    let _ = framed_write.send(encode_leave("chat1")).await;
-    let _ = framed_write
-        .send(encode_send_msg("chat1", b"Hello".as_slice()))
-        .await;
+    framed_write.send(encode_join(&room)).await?;
 
-    loop {
+    tokio::spawn(async move {
         while let Some(data) = framed_read.next().await {
             match data {
                 Ok(d) => {
@@ -34,5 +39,23 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+    });
+
+    let stdin = BufReader::new(io::stdin());
+    let mut lines = stdin.lines();
+    println!("joined room: {}", room);
+    println!("type message and press Enter to send, Ctrl+D to quit");
+
+    while let Some(line) = lines.next_line().await? {
+        if line.is_empty() {
+            continue;
+        }
+
+        framed_write
+            .send(encode_send_msg(&room, line.as_bytes()))
+            .await?;
     }
+
+    framed_write.send(encode_leave(&room)).await?;
+    Ok(())
 }

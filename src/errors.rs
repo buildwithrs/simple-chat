@@ -7,4 +7,7 @@ pub enum ChatError {
 
     #[error("bad name: {0}")]
     BadName(String),
+
+    #[error("send message error: {0}")]
+    SendMessageError(String),
 }
